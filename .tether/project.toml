@@ -1,0 +1,13 @@
+# What this repository is. Tether reads this file from the default branch and
+# files the repository from it; where Tether's registry disagrees, this file
+# wins (TetherFrontend: project_declarations.py).
+#
+# This repository is PART OF the `adult-platform` application. Without `part_of` it
+# would make an application of its own.
+#
+# Working here? get_component_context("adult-platform-enhanced-kinklist") is the reading list;
+# the modules beneath this repository say what its code is for.
+part_of = "adult-platform"
+component = "enhanced-kinklist"
+title = "Enhanced Kinklist (legacy)"
+summary = "The live legacy Kinklist app: quiz, results and share links, kept running beside v2 on its own subdomain."
