@@ -19,13 +19,13 @@ function getKinkCounts() {
 
     for (let key in localStorage) {
         if (localStorage.hasOwnProperty(key)) {
-            if (key.startsWith('meta_')) {
+            if (isMetaFieldKey(key)) {
                 meta_count++;
                 const value = localStorage.getItem(key);
                 if (value && value !== '' && value !== 'null') {
                     meta_entered++;
                 }
-            } else if (!isNaN(parseInt(key))) {
+            } else if (isAnswerItemKey(key)) {
                 total_kinks++;
                 try {
                     const vals = JSON.parse(localStorage.getItem(key));
@@ -125,145 +125,75 @@ window.addEventListener('error', function(e) {
     }
 }, true);
 
-// Updated submit function with better logging
-function submit(){
-    try {
-        const counts = getKinkCounts();
+// The questionnaire's own keys.
+//
+// A submission is built from the item ids the answer form defines, never from
+// a sweep of window.localStorage: this origin's storage also holds whatever a
+// user's browser extensions have put there, and sweeping it submitted that
+// alongside the answers.
+var META_FIELDS = ['name', 'sex', 'age', 'fap_freq', 'sex_freq', 'body_count'];
 
-        // Log submission attempt with detailed stats
-        fetch('/log_client_error', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                message: 'Submission attempt',
-                event_type: 'SUBMIT_ATTEMPT',
-                kink_stats: counts,
-                localStorage_size: JSON.stringify(localStorage).length,
-                url: window.location.href,
-                timestamp: new Date().toISOString()
-            })
-        });
-
-        // Check if actually empty
-        if (counts.entered_fields === 0) {
-            // Log this critical issue
-            fetch('/log_client_error', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    message: 'CRITICAL: Attempting to submit with zero entered fields',
-                    event_type: 'EMPTY_SUBMIT_ATTEMPT',
-                    kink_stats: counts,
-                    localStorage_keys: Object.keys(localStorage),
-                    timestamp: new Date().toISOString()
-                })
-            });
-
-            alert('No data to submit. Please fill out the questionnaire.');
-            return;
-        }
-
-        var lc = window.localStorage;
-        var kinks = [];
-        var meta = [];
-
-        // Your existing validation...
-        if(window.fields_filled-window.total_fields !== 0){
-            if(!confirm("It seems you missed " + (window.total_fields-window.fields_filled) + " Questions, are you sure you want to submit your results? Click Cancel to go back")){
-                window.location.href = '/jump';
-                return;
-            }
-        }
-
-        if(lc.getItem('meta_name') === null || lc.getItem('meta_name') === ''){
-            window.location.href = '/meta?err=1';
-            return;
-        } else if(lc.getItem('meta_name').length > 100) {
-            window.location.href = '/meta?err=1';
-            return;
-        }
-
-        // Collect data with validation
-        $.each(Object.keys(lc), function(){
-            val = lc.getItem(this);
-            if(this.startsWith('meta_')){
-                meta.push({"id": this.valueOf().substring(5), "val": val});
-            } else if (!isNaN(parseInt(this))) {
-                kinks.push({"id": parseInt(String(this)), "val": val});
-            }
-        });
-
-        // Final check before sending
-        if (kinks.length === 0) {
-            fetch('/log_client_error', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    message: 'CRITICAL: No kinks array after processing',
-                    event_type: 'NO_KINKS_PROCESSED',
-                    kink_stats: counts,
-                    localStorage_keys: Object.keys(localStorage),
-                    timestamp: new Date().toISOString()
-                })
-            });
-            alert('Error processing data. Please try again.');
-            return;
-        }
-
-        fetch('/', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({"meta": meta, "kinks": kinks}),
-        }).then(res => {
+// The item ids the server's current catalog defines, from /byid. Used by the
+// pages that render one item at a time and therefore have no catalog in memory.
+function fetchAnswerItemIds() {
+    return fetch('/byid', {headers: {'Accept': 'application/json'}})
+        .then(function(res) {
             if (!res.ok) {
-                throw new Error('Submit failed with status: ' + res.status);
+                throw new Error('Could not load the catalog item ids: ' + res.status);
             }
-
-            // Log successful submission
-            fetch('/log_client_error', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    message: 'Submission successful',
-                    event_type: 'SUBMIT_SUCCESS',
-                    kink_stats: counts,
-                    timestamp: new Date().toISOString()
-                })
-            });
-
-            window.location.href = '/results?token=' + $.cookie('token') + "&justCreated=true";
-        }).catch(err => {
-            // Log submission failure
-            fetch('/log_client_error', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    message: 'Submit failed',
-                    event_type: 'SUBMIT_FAILURE',
-                    error: err.toString(),
-                    kink_stats: counts,
-                    timestamp: new Date().toISOString()
-                })
-            });
-            alert('Submission failed. Please try again.');
+            return res.json();
+        })
+        .then(function(data) {
+            return answerItemIds(Object.keys(data || {}));
         });
+}
 
-    } catch(e) {
-        const counts = getKinkCounts();
-        fetch('/log_client_error', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                message: 'Submit function error',
-                event_type: 'SUBMIT_ERROR',
-                error: e.toString(),
-                stack: e.stack,
-                kink_stats: counts,
-                timestamp: new Date().toISOString()
-            })
-        });
-        alert('An error occurred during submission. Please try again.');
-    }
+// Keep only keys that are an item id: a positive integer, written as itself.
+// "1password_state" must not pass as item 1.
+function answerItemIds(keys) {
+    var ids = [];
+    keys.forEach(function(key) {
+        var id = parseInt(key, 10);
+        if (!isNaN(id) && id > 0 && String(id) === String(key)) {
+            ids.push(id);
+        }
+    });
+    return ids;
+}
+
+// True only for a storage key that is an item id written as itself. This
+// origin's storage also holds keys such as "1password_state", which parseInt
+// would happily read as item 1.
+function isAnswerItemKey(key) {
+    return answerItemIds([key]).length === 1;
+}
+
+// True only for a storage key holding one of the form's own metadata fields.
+function isMetaFieldKey(key) {
+    return String(key).startsWith('meta_') && META_FIELDS.indexOf(String(key).substring(5)) !== -1;
+}
+
+// One cell per answered item, read by item id.
+function collectAnswerCells(itemIds) {
+    var lc = window.localStorage;
+    var cells = [];
+    itemIds.forEach(function(id) {
+        var val = lc.getItem(String(id));
+        if (val === null || val === '') {
+            return;
+        }
+        cells.push({"id": id, "val": val});
+    });
+    return cells;
+}
+
+// The metadata the form offers, by field name. Anything else stored under a
+// meta_-prefixed key belongs to something other than this questionnaire.
+function collectMeta() {
+    var lc = window.localStorage;
+    return META_FIELDS.map(function(field) {
+        return {"id": field, "val": lc.getItem('meta_' + field)};
+    });
 }
 
 
@@ -991,30 +921,15 @@ function submit_results(){
     } else if(lc.getItem('meta_name').length > 100) {
          alert('Name too long, max. 100 characters! Please reset your user')
     }else {
+        var rowIds = []
         $.each(window.groups, function(){
             $.each(this['rows'], function(){
-                kinks.push({"id": this['id'], "val": lc.getItem(this['id'])})
+                rowIds.push(this['id'])
             })
         })
 
-        meta.push({"id": "name", "val": lc.getItem("meta_name")})
-        meta.push({"id": "sex", "val": lc.getItem("meta_sex")})
-        meta.push({"id": "age", "val": lc.getItem("meta_age")})
-        meta.push({"id": "fap_freq", "val": lc.getItem("meta_fap_freq")})
-        meta.push({"id": "sex_freq", "val": lc.getItem("meta_sex_freq")})
-        meta.push({"id": "body_count", "val": lc.getItem("meta_body_count")})
-        /*
-        $.ajax({
-            type: 'POST',
-            url: "/",
-            data: JSON.stringify({"meta": meta, "kinks": kinks}),
-            success: function(response){
-                console.log(response)
-            },
-            dataType: 'json',
-            contentType: "application/json"
-        })
-        */
+        kinks = collectAnswerCells(answerItemIds(rowIds))
+        meta = collectMeta()
 
         var payload = getAnswerContextPayload()
         payload.meta = meta

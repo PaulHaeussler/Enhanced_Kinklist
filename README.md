@@ -8,6 +8,17 @@ Only when you submit the results they get send to the server, and you are refere
 Please be aware that the white answering choice "Not applicable/entered" is technically the same as not having entered anything at all, which is why fields answered with white will return to "unset" on page reload.
 
 
+##### What a submission contains
+
+A submission carries the answers to the questionnaire's own items and the six
+metadata fields the form asks for, and nothing else. The payload is built from
+the item ids the catalogue defines (`/byid`), not from a sweep of
+`localStorage`, which on this origin also holds whatever browser extensions
+have stored there. The server drops any submitted cell that does not carry an
+integer item id, and logs only how many it dropped. `tools/check_answer_cells.mjs`
+and `tools/check_submission_cells.py` keep both halves of that honest.
+
+
 ##### Planned Features
 
 - Shorter Version, more versions in general
