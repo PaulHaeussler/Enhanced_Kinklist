@@ -27,7 +27,10 @@ jobs:
           node-version: "20"
 
       - name: Compile Python sources
-        run: python -m py_compile enhanced_kinklist.py db.py db_postgres.py compile_stats.py wsgi.py tools/*.py
+        run: python -m py_compile enhanced_kinklist.py db.py db_postgres.py submission_cells.py compile_stats.py wsgi.py tools/*.py
+
+      - name: Check submission cell validation
+        run: python tools/check_submission_cells.py
 
       - name: Validate catalog JSON
         run: |
@@ -42,6 +45,9 @@ jobs:
           node --check static/buildCharts.js
           node --check static/home_stats.js
           node --check static/export_results.js
+
+      - name: Check submission payload builders
+        run: node tools/check_answer_cells.mjs
 
   docker-build:
     name: Docker build

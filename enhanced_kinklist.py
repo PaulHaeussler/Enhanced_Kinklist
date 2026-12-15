@@ -24,6 +24,7 @@ from werkzeug.utils import redirect
 
 from db import MySQLPool
 from db_postgres import PostgresPool
+from submission_cells import sanitize_cells
 
 
 force_mobile = False
@@ -446,9 +447,14 @@ class Kinklist:
 
 
     def get_item(self, meta, key):
+        # Only the fields below are ever read out of a submission's meta list,
+        # so an extra entry a client sends is ignored rather than stored.
+        if not isinstance(meta, list):
+            return None
         for m in meta:
-                if m['id'] == key:
-                    return m['val']
+            if isinstance(m, dict) and m.get('id') == key:
+                return m.get('val')
+        return None
 
 
     def resolve_ids(self, data, catalog=None):
@@ -741,21 +747,19 @@ class Kinklist:
                             })
                             return jsonify({"error": "Invalid data structure"}), 400
 
-                        # Check for empty/corrupted kinks data
-                        valid_kinks = []
-                        for k in inputs['kinks']:
-                            if k.get("val") is None:
-                                self.log_error("CORRUPT_DATA", f"Null value in kink {k.get('id', 'unknown')}", {
-                                    "kink_data": k,
-                                    "all_kinks_count": len(inputs['kinks'])
-                                })
-                            else:
-                                valid_kinks.append(k)
+                        # Keep answers only: a cell without an integer item id is
+                        # browser state an old client swept up, not an answer. The
+                        # counts are logged, never the dropped content.
+                        valid_kinks, cell_report = sanitize_cells(inputs['kinks'])
+
+                        if cell_report["dropped_foreign"]:
+                            self.log_error("FOREIGN_CELL", "Dropped submitted cells without an integer item id", {
+                                "cells": cell_report
+                            })
 
                         if not valid_kinks:
-                            self.log_error("EMPTY_SUBMISSION", "All kinks had null values", {
-                                "kinks_count": len(inputs['kinks']),
-                                "meta": inputs.get('meta', {})
+                            self.log_error("EMPTY_SUBMISSION", "No cell carried an item id and a value", {
+                                "cells": cell_report
                             })
                             return jsonify({"error": "No valid data to save"}), 400
 

@@ -14,13 +14,13 @@ function getKinkCounts() {
 
     for (let key in localStorage) {
         if (localStorage.hasOwnProperty(key)) {
-            if (key.startsWith('meta_')) {
+            if (isMetaFieldKey(key)) {
                 meta_count++;
                 const value = localStorage.getItem(key);
                 if (value && value !== '' && value !== 'null') {
                     meta_entered++;
                 }
-            } else if (!isNaN(parseInt(key))) {
+            } else if (isAnswerItemKey(key)) {
                 total_kinks++;
                 try {
                     const vals = JSON.parse(localStorage.getItem(key));
@@ -58,8 +58,6 @@ function getKinkCounts() {
 function mobile_submit(){
     try {
         var lc = window.localStorage;
-        var kinks = [];
-        var meta = [];
 
         // Get detailed counts for logging
         const counts = getKinkCounts();
@@ -79,8 +77,7 @@ function mobile_submit(){
                 timestamp: new Date().toISOString(),
                 user_agent: navigator.userAgent,
                 fields_filled: window.fields_filled,
-                total_fields: window.total_fields,
-                browser_keys: counts.browser_keys // Log any non-kink keys found
+                total_fields: window.total_fields
             })
         });
 */
@@ -93,8 +90,6 @@ function mobile_submit(){
                     message: 'CRITICAL: Mobile attempting to submit with zero entered fields',
                     event_type: 'MOBILE_EMPTY_SUBMIT_ATTEMPT',
                     kink_stats: counts,
-                    localStorage_keys: Object.keys(localStorage),
-                    browser_keys: counts.browser_keys,
                     timestamp: new Date().toISOString(),
                     user_agent: navigator.userAgent
                 })
@@ -131,112 +126,53 @@ function mobile_submit(){
             return;
         }
 
-        // Collect data with FIXED validation for numeric keys
-        let parseErrors = 0;
-        let skippedKeys = [];
+        // Build the payload from the answer form's own item ids. /byid is the
+        // catalog the server is serving right now; everything else in this
+        // origin's storage (extension state, theme preferences) stays out of it.
+        fetchAnswerItemIds().then(function(itemIds){
+            var kinks = collectAnswerCells(itemIds);
+            var meta = collectMeta();
 
-        $.each(Object.keys(lc), function(){
-            const key = String(this);
+            // Critical check: Do we have kinks array?
+            if (kinks.length === 0) {
+                fetch('/log_client_error', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        message: 'CRITICAL: Mobile has no kinks array after processing',
+                        event_type: 'MOBILE_NO_KINKS_PROCESSED',
+                        kink_stats: counts,
+                        item_ids_known: itemIds.length,
+                        meta_collected: meta.length,
+                        timestamp: new Date().toISOString(),
+                        user_agent: navigator.userAgent
+                    })
+                });
+                alert('Error processing data. Please try again or use desktop version.');
+                return;
+            }
 
-            try {
-                val = lc.getItem(key);
+            var payload = getAnswerContextPayload();
+            payload.meta = meta;
+            payload.kinks = kinks;
 
-                if(key.startsWith('meta_')){
-                    meta.push({"id": key.substring(5), "val": val});
-                } else {
-                    // STRICTER CHECK: Must be a valid positive integer
-                    const kinkId = parseInt(key);
-
-                    // Check: is it a number, is it positive, and is the parsed value equal to the original key?
-                    if (!isNaN(kinkId) && kinkId > 0 && kinkId.toString() === key) {
-                        kinks.push({"id": kinkId, "val": val});
-                    } else {
-                        // Track what we're skipping (like "dark")
-                        skippedKeys.push(key);
-                    }
+            return fetch('/', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload),
+            }).then(res => {
+                if (!res.ok) {
+                    throw new Error(`Submit failed with status: ${res.status}`);
                 }
-            } catch(e) {
-                parseErrors++;
-                console.error('Error processing key:', key, e);
-            }
-        });
-/*
-        // Log skipped keys if any (for debugging browser-specific keys)
-        if (skippedKeys.length > 0) {
-            console.log('Skipped non-kink keys:', skippedKeys);
-            fetch('/log_client_error', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    message: 'Mobile submit skipped browser keys',
-                    event_type: 'MOBILE_BROWSER_KEYS',
-                    skipped_keys: skippedKeys,
-                    timestamp: new Date().toISOString()
-                })
+
+                // Check if token cookie was set
+                const token = $.cookie('token');
+                if (!token) {
+                    throw new Error('No token received from server');
+                }
+
+                window.location.href = '/results?token=' + token + "&justCreated=true";
             });
-        }
-*/
-        // Log if there were parsing errors
-        if (parseErrors > 0) {
-            fetch('/log_client_error', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    message: `Mobile submit had ${parseErrors} parsing errors`,
-                    event_type: 'MOBILE_PARSE_ERRORS',
-                    kink_stats: counts,
-                    timestamp: new Date().toISOString()
-                })
-            });
-        }
-
-        // Critical check: Do we have kinks array?
-        if (kinks.length === 0) {
-            // Enhanced debugging for empty kinks
-            const allKeys = Object.keys(localStorage);
-            const numericKeys = allKeys.filter(k => !isNaN(parseInt(k)) && parseInt(k) > 0);
-
-            fetch('/log_client_error', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    message: 'CRITICAL: Mobile has no kinks array after processing',
-                    event_type: 'MOBILE_NO_KINKS_PROCESSED',
-                    kink_stats: counts,
-                    all_keys_count: allKeys.length,
-                    numeric_keys_count: numericKeys.length,
-                    sample_keys: allKeys.slice(0, 20),
-                    skipped_keys: skippedKeys,
-                    meta_collected: meta.length,
-                    timestamp: new Date().toISOString(),
-                    user_agent: navigator.userAgent
-                })
-            });
-            alert('Error processing data. Please try again or use desktop version.');
-            return;
-        }
-
-        // Submit with error handling
-        var payload = getAnswerContextPayload()
-        payload.meta = meta
-        payload.kinks = kinks
-
-        fetch('/', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(payload),
-        }).then(res => {
-            if (!res.ok) {
-                throw new Error(`Submit failed with status: ${res.status}`);
-            }
-
-            // Check if token cookie was set
-            const token = $.cookie('token');
-            if (!token) {
-                throw new Error('No token received from server');
-            }
-
-            window.location.href = '/results?token=' + token + "&justCreated=true";
         }).catch(err => {
             // Log submission failure with details
             fetch('/log_client_error', {
@@ -247,8 +183,6 @@ function mobile_submit(){
                     event_type: 'MOBILE_SUBMIT_FAILURE',
                     error: err.toString(),
                     kink_stats: counts,
-                    kinks_attempted: kinks.length,
-                    meta_attempted: meta.length,
                     timestamp: new Date().toISOString(),
                     user_agent: navigator.userAgent
                 })
@@ -475,8 +409,8 @@ function getProgress() {
     $.each(Object.keys(window.localStorage), function(){
         const key = String(this);
 
-        // Nur numerische Keys verarbeiten (Kink IDs)
-        if (!isNaN(parseInt(key)) && parseInt(key) > 0) {
+        // Only the form's own item ids count towards progress.
+        if (isAnswerItemKey(key)) {
             try {
                 var cols = JSON.parse(window.localStorage.getItem(key));
                 if (Array.isArray(cols)) {
@@ -686,40 +620,9 @@ function buildFeedbackBtn(){
 
 
 
-function cleanBrowserKeys() {
-    const safeKeys = [];
-    const browserKeys = [];
+// cleanBrowserKeys() used to run on every page load and post the NAMES of every
+// non-answer localStorage key to /log_client_error. It cleaned nothing, and it
+// moved the same browser state into the server log that submissions used to
+// move into the database. Submissions are now built from the form's own item
+// ids (see collectAnswerCells), so nothing has to inspect foreign keys at all.
 
-    for (let key in localStorage) {
-        if (localStorage.hasOwnProperty(key)) {
-            if (key.startsWith('meta_') || key === 'answer_context' || key === 'partner_personas_raw' || (!isNaN(parseInt(key)) && parseInt(key) > 0)) {
-                safeKeys.push(key);
-            } else {
-                if (key !== "")
-                {
-                    browserKeys.push(key);
-                }
-            }
-        }
-    }
-
-    if (browserKeys.length > 0) {
-        console.log('Found browser-specific keys:', browserKeys);
-        // Optional: Keys loggen für Debugging
-        fetch('/log_client_error', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                message: 'Browser-specific localStorage keys detected',
-                event_type: 'BROWSER_KEYS',
-                browser_keys: browserKeys,
-                user_agent: navigator.userAgent,
-                timestamp: new Date().toISOString()
-            })
-        });
-    }
-
-    return safeKeys;
-}
-
-cleanBrowserKeys();
